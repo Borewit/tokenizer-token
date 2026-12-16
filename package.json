@@ -2,7 +2,6 @@
   "name": "@tokenizer/token",
   "version": "0.3.0",
   "description": "TypeScript definition for strtok3 token",
-  "main": "",
   "types": "index.d.ts",
   "files": [
     "index.d.ts"
