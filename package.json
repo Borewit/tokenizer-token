@@ -24,6 +24,10 @@
   "bugs": {
     "url": "https://github.com/Borewit/tokenizer-token/issues"
   },
-  "typeScriptVersion": "3.0",
-  "dependencies": {}
+  "scripts": {
+    "test": "tsc"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
 }

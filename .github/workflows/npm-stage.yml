@@ -1,0 +1,102 @@
+name: Stage to npm
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version increment'
+        required: true
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+          - retry
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+jobs:
+  # Runs the development dependencies without write access or an OIDC token:
+  # the stage job, which has both, only starts after this job has passed.
+  test:
+    if: github.repository == 'Borewit/tokenizer-token' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.tested.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+
+      - name: Check out the release tag to retry
+        if: inputs.version == 'retry'
+        run: git checkout --detach "v$(node -p 'require("./package.json").version')"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test package
+        run: npm test
+
+      - name: Record the tested commit
+        id: tested
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  stage:
+    needs: test
+    if: github.repository == 'Borewit/tokenizer-token' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          # No registry-url or NODE_AUTH_TOKEN: npm authenticates through OIDC.
+
+      - name: Check branch, bump version and create local release commit and tag
+        id: prepare
+        uses: Borewit/npm-trusted-publish/prepare@v0.1.1
+        with:
+          increment: ${{ inputs.version }}
+          git-user-name: Borewit
+          git-user-email: Borewit@users.noreply.github.com
+
+      # A retry releases the tagged commit, a new version the release commit on top of the tested commit.
+      - name: Check that the tested commit is released
+        env:
+          INCREMENT: ${{ inputs.version }}
+          TESTED_COMMIT: ${{ needs.test.outputs.commit }}
+          RELEASE_COMMIT: ${{ steps.prepare.outputs.commit }}
+        run: |
+          if [ "$INCREMENT" = retry ]; then released=$RELEASE_COMMIT; else released=$(git rev-parse "$RELEASE_COMMIT^"); fi
+          [ "$released" = "$TESTED_COMMIT" ] || {
+            echo "::error::Tested $TESTED_COMMIT, but the release is based on $released. Start a new workflow run."
+            exit 1
+          }
+
+      # No dependencies are installed here: the package is index.d.ts, tested above.
+      - name: Stage to npm with OIDC, then push release commit and tag
+        uses: Borewit/npm-trusted-publish@v0.1.1
+        with:
+          mode: stage
+          npm-user: borewit
